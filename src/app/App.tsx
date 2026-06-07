@@ -7,7 +7,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { supabase, getRoleFromUser } from '../utils/supabase/client';
 import type { UserRole } from '../utils/supabase/client';
 import type { Vehicle, Booking, Addon } from './components/shared/types';
-import { projectId, publicAnonKey } from '/utils/supabase/info';
+import { projectId, publicAnonKey } from '../../utils/supabase/info';
 
 type Portal = 'customer' | 'admin';
 
@@ -46,6 +46,17 @@ interface AuthState {
   userId: string;
   role: UserRole;
   email: string;
+}
+
+function readStoredList<T>(key: string): T[] {
+  const raw = localStorage.getItem(key);
+  if (!raw) return [];
+
+  try {
+    return JSON.parse(raw) as T[];
+  } catch {
+    return [];
+  }
 }
 
 // Seed data for localStorage fallback
@@ -122,9 +133,9 @@ export default function App() {
 
     try {
       const [v, b, a] = await Promise.all([
-        apiFetch<Vehicle[]>('/vehicles').catch(() => JSON.parse(localStorage.getItem('vehicles') || '[]')),
-        apiFetch<Booking[]>('/bookings').catch(() => JSON.parse(localStorage.getItem('bookings') || '[]')),
-        apiFetch<Addon[]>('/addons').catch(() => JSON.parse(localStorage.getItem('addons') || '[]')),
+        apiFetch<Vehicle[]>('/vehicles').catch(() => readStoredList<Vehicle>('vehicles')),
+        apiFetch<Booking[]>('/bookings').catch(() => readStoredList<Booking>('bookings')),
+        apiFetch<Addon[]>('/addons').catch(() => readStoredList<Addon>('addons')),
       ]);
 
       // Seed localStorage if empty
@@ -134,9 +145,9 @@ export default function App() {
         setBookings(seeded.bookings);
         setAddons(seeded.addons);
       } else {
-        setVehicles(v.sort((a, b) => a.id.localeCompare(b.id)));
-        setBookings(b.sort((a, b) => a.id.localeCompare(b.id)));
-        setAddons(a.sort((a, b) => a.id.localeCompare(b.id)));
+        setVehicles(v.slice().sort((a: Vehicle, b: Vehicle) => a.id.localeCompare(b.id)));
+        setBookings(b.slice().sort((a: Booking, b: Booking) => a.id.localeCompare(b.id)));
+        setAddons(a.slice().sort((a: Addon, b: Addon) => a.id.localeCompare(b.id)));
       }
     } catch (err) {
       console.error('Failed to load data:', err);
@@ -188,7 +199,7 @@ export default function App() {
 
   const addVehicle = useCallback(async (vehicle: Vehicle) => {
     setVehicles(prev => {
-      const updated = [...prev, vehicle].sort((a, b) => a.id.localeCompare(b.id));
+      const updated = [...prev, vehicle].sort((a: Vehicle, b: Vehicle) => a.id.localeCompare(b.id));
       localStorage.setItem('vehicles', JSON.stringify(updated));
       return updated;
     });
@@ -246,14 +257,14 @@ export default function App() {
     if (booking) {
       if (changes.status === 'active') {
         setVehicles(prev => {
-          const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'rented' } : v);
+          const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'rented' as Vehicle['status'] } : v);
           localStorage.setItem('vehicles', JSON.stringify(updated));
           return updated;
         });
       } else if (changes.status === 'completed') {
         const bufferEndsAt = changes.bufferEndsAt ?? new Date(Date.now() + 30 * 60000).toISOString();
         setVehicles(prev => {
-          const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'buffer', bufferEndsAt } : v);
+          const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'buffer' as Vehicle['status'], bufferEndsAt } : v);
           localStorage.setItem('vehicles', JSON.stringify(updated));
           return updated;
         });
@@ -269,7 +280,7 @@ export default function App() {
         }
       } else if (changes.status === 'cancelled') {
         setVehicles(prev => {
-          const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'available', bufferEndsAt: null } : v);
+          const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'available' as Vehicle['status'], bufferEndsAt: null } : v);
           localStorage.setItem('vehicles', JSON.stringify(updated));
           return updated;
         });
@@ -321,7 +332,7 @@ export default function App() {
       return updated;
     });
     setVehicles(prev => {
-      const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'rented' } : v);
+      const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'rented' as Vehicle['status'] } : v);
       localStorage.setItem('vehicles', JSON.stringify(updated));
       return updated;
     });
