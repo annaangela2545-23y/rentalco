@@ -1,8 +1,10 @@
+"use client";
+
 import { useState } from 'react';
 import { Bike, Mail, Lock, Eye, EyeOff, ShieldCheck, Users, AlertCircle, Check, ArrowLeft, Loader2 } from 'lucide-react';
 import { supabase } from '../../utils/supabase/client';
 import type { UserRole } from '../../utils/supabase/client';
-import { projectId, publicAnonKey } from '/utils/supabase/info';
+import { projectId, publicAnonKey } from '../../../utils/supabase/info';
 
 type AuthMode = 'landing' | 'login' | 'signup' | 'verify';
 

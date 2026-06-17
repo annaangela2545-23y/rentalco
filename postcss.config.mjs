@@ -12,4 +12,8 @@
  *
  * Otherwise, you can leave this file empty.
  */
-export default {}
+import tailwindcss from '@tailwindcss/postcss'
+
+export default {
+  plugins: [tailwindcss()],
+}

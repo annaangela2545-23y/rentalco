@@ -1,3 +1,5 @@
+"use client";
+
 import { useState, useCallback, useEffect } from 'react';
 import { Toaster, toast } from 'sonner';
 import { Bike, ShieldCheck, Loader2, RefreshCw, LogOut, Users, Activity } from 'lucide-react';
