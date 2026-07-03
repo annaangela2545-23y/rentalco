@@ -2,15 +2,12 @@
 
 import { useState } from 'react';
 import { Bike, Mail, Lock, Eye, EyeOff, ShieldCheck, Users, AlertCircle, Check, ArrowLeft, Loader2 } from 'lucide-react';
-import { supabase } from '../../utils/supabase/client';
 import type { UserRole } from '../../utils/supabase/client';
-import { projectId, publicAnonKey } from '../../../utils/supabase/info';
+import { phpLogin, phpSignup, phpDemoLogin } from '../../utils/api';
 
 type AuthMode = 'landing' | 'login' | 'signup' | 'verify';
 
-const ADMIN_CODE = 'ADMIN2026';
-const API = `https://${projectId}.supabase.co/functions/v1/server/make-server-ec8c9f11`;
-const API_HEADERS = { 'Content-Type': 'application/json', Authorization: `Bearer ${publicAnonKey}` };
+const ADMIN_CODE = ((import.meta.env as { VITE_ADMIN_CODE?: string }).VITE_ADMIN_CODE ?? 'ADMIN2026').trim();
 
 interface RoleCardProps {
   role: UserRole;
@@ -76,49 +73,16 @@ export function AuthScreen({ onAuth }: Props) {
     const demoPassword = role === 'admin' ? 'admin1234' : 'demo1234';
 
     try {
-      // 1. Try backend — provisions a pre-confirmed Supabase account via Admin API
-      try {
-        const res = await fetch(`${API}/demo-login`, {
-          method: 'POST',
-          headers: API_HEADERS,
-          body: JSON.stringify({ role }),
-        });
-        if (!res.ok) throw new Error(`backend ${res.status}`);
-      } catch {
-        // Edge function not yet deployed — continue to direct auth attempts
-      }
-
-      // 2. Try signing in (works once the demo account exists and is confirmed)
-      const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
-        email: demoEmail,
-        password: demoPassword,
-      });
-
-      if (!signInErr && signInData.user) {
-        const userRole = signInData.user.user_metadata?.role === 'admin' ? 'admin' : 'customer';
-        onAuth(signInData.user.id, userRole, signInData.user.email ?? demoEmail);
-        setDemoLoading(null);
-        return;
-      }
-
-      // 3. Try sign-up (works when Supabase email confirmation is disabled)
-      const { data: signUpData } = await supabase.auth.signUp({
-        email: demoEmail,
-        password: demoPassword,
-        options: { data: { role } },
-      });
-
-      if (signUpData?.session && signUpData.user) {
-        onAuth(signUpData.user.id, role, signUpData.user.email ?? demoEmail);
-        setDemoLoading(null);
-        return;
-      }
-    } catch {
-      // All Supabase paths failed — fall through to local demo session
+      const user = await phpDemoLogin(role);
+      const mappedRole = user.role === 'admin' ? 'admin' : 'customer';
+      onAuth(String(user.id), mappedRole, user.email);
+      setDemoLoading(null);
+      return;
+    } catch (err) {
+      console.warn('PHP demo login failed:', err);
     }
 
-    // 4. Guaranteed fallback: local demo session — works regardless of Supabase config.
-    // API calls use the anon key (not a user JWT) so all data loads correctly.
+    // Fallback local demo session if the backend is unavailable
     onAuth(`demo-${role}`, role, demoEmail);
     setDemoLoading(null);
   }
@@ -128,12 +92,9 @@ export function AuthScreen({ onAuth }: Props) {
     setLoading(true);
     clearError();
     try {
-      const { data, error: authErr } = await supabase.auth.signInWithPassword({ email, password });
-      if (authErr) throw authErr;
-      if (data.user) {
-        const role = data.user.user_metadata?.role === 'admin' ? 'admin' : 'customer';
-        onAuth(data.user.id, role, data.user.email ?? email);
-      }
+      const user = await phpLogin(email, password);
+      const role = user.role === 'admin' ? 'admin' : 'customer';
+      onAuth(String(user.id), role, user.email);
     } catch (err: any) {
       setError(err.message ?? 'Login failed. Please check your credentials.');
     } finally {
@@ -151,16 +112,9 @@ export function AuthScreen({ onAuth }: Props) {
     }
     setLoading(true);
     try {
-      const { data, error: authErr } = await supabase.auth.signUp({
-        email,
-        password,
-        options: { data: { role: selectedRole } },
-      });
-      if (authErr) throw authErr;
-      if (data.user) {
-        setSignupEmail(email);
-        setMode('verify');
-      }
+      const user = await phpSignup(email, password, selectedRole, adminCode);
+      const role = user.role === 'admin' ? 'admin' : 'customer';
+      onAuth(String(user.id), role, user.email);
     } catch (err: any) {
       setError(err.message ?? 'Sign-up failed. Please try again.');
     } finally {
@@ -337,7 +291,7 @@ export function AuthScreen({ onAuth }: Props) {
                         className="w-full pl-9 pr-4 py-2.5 border border-gray-200 rounded-xl text-sm font-mono focus:outline-none focus:border-gray-400"
                       />
                     </div>
-                    <p className="text-xs text-gray-400 mt-1">Demo code: <span className="font-mono text-gray-600">ADMIN2026</span></p>
+                    <p className="text-xs text-gray-400 mt-1">Demo code: <span className="font-mono text-gray-600">{ADMIN_CODE}</span></p>
                   </div>
                 )}
 
@@ -416,7 +370,7 @@ export function AuthScreen({ onAuth }: Props) {
               </div>
               <div className="w-full bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-700">
                 <AlertCircle size={13} className="inline mr-1" />
-                If email confirmation is disabled in your Supabase project, you can sign in immediately.
+                If email confirmation is disabled on your backend, you can sign in immediately after signup.
               </div>
               <button
                 onClick={() => { setMode('login'); setEmail(signupEmail); setPassword(''); clearError(); }}
@@ -432,7 +386,7 @@ export function AuthScreen({ onAuth }: Props) {
 
       {/* Footer */}
       <div className="text-center py-4 text-xs text-gray-400">
-        RentalCo · Powered by Supabase Auth
+        RentalCo · Session-based auth
       </div>
     </div>
   );

@@ -1,0 +1,17 @@
+<!-- Options -Indexes
+
+RewriteEngine On
+
+# Allow direct access to actual files (e.g. favicon, assets)
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^ - [L]
+
+# Route everything else through index.php -->
+RewriteRule ^ index.php [L]
+RewriteEngine On
+Header set Access-Control-Allow-Origin "*"
+Header set Access-Control-Allow-Methods "GET, POST, PUT, DELETE, OPTIONS"
+Header set Access-Control-Allow-Headers "Content-Type, Authorization"
+
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^(.*)$ index.php [QSA,L]

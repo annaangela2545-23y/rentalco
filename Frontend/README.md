@@ -8,4 +8,10 @@
   Run `npm i` to install the dependencies.
 
   Run `npm run dev` to start the development server.
+
+  To point the app at your InfinityFree backend, add this to `Frontend/.env.local`:
+
+  ```bash
+  VITE_API_URL=https://rentalco.ct.ws/api
+  ```
   

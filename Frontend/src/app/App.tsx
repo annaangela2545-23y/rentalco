@@ -6,43 +6,11 @@ import { Bike, ShieldCheck, Loader2, RefreshCw, LogOut, Users, Activity } from '
 import { CustomerPortal } from './components/CustomerPortal';
 import { AdminPortal } from './components/AdminPortal';
 import { AuthScreen } from './components/AuthScreen';
-import { supabase, getRoleFromUser } from '../utils/supabase/client';
 import type { UserRole } from '../utils/supabase/client';
 import type { Vehicle, Booking, Addon } from './components/shared/types';
-import { projectId, publicAnonKey } from '../../utils/supabase/info';
+import { API_URL as API, API_HEADERS as HEADERS, apiFetch, checkBackend, phpLogout, phpMe } from '../utils/api';
 
 type Portal = 'customer' | 'admin';
-
-const API = `https://${projectId}.supabase.co/functions/v1/server/make-server-ec8c9f11`;
-const HEADERS = { 'Content-Type': 'application/json', Authorization: `Bearer ${publicAnonKey}` };
-
-// Check if backend is available
-let backendAvailable: boolean | null = null;
-
-async function checkBackend(): Promise<boolean> {
-  if (backendAvailable !== null) return backendAvailable;
-  try {
-    const res = await fetch(`${API}/health`, { headers: HEADERS });
-    backendAvailable = res.ok;
-  } catch {
-    backendAvailable = false;
-  }
-  return backendAvailable;
-}
-
-async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
-  const available = await checkBackend();
-  if (!available) {
-    // Fallback to localStorage
-    throw new Error('BACKEND_UNAVAILABLE');
-  }
-  const res = await fetch(`${API}${path}`, { ...init, headers: { ...HEADERS, ...init?.headers } });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`API ${path} → ${res.status}: ${body}`);
-  }
-  return res.json() as Promise<T>;
-}
 
 interface AuthState {
   userId: string;
@@ -104,27 +72,25 @@ export default function App() {
 
   // Restore session on mount
   useEffect(() => {
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        const role = getRoleFromUser(session.user);
-        setAuth({ userId: session.user.id, role, email: session.user.email ?? '' });
-        setPortal(role === 'admin' ? 'admin' : 'customer');
-      }
-      setAuthChecking(false);
-    });
+    let mounted = true;
 
-    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session?.user) {
-        const role = getRoleFromUser(session.user);
-        setAuth({ userId: session.user.id, role, email: session.user.email ?? '' });
+    phpMe()
+      .then(user => {
+        if (!mounted) return;
+        const role = user.role === 'admin' ? 'admin' : 'customer';
+        setAuth({ userId: String(user.id), role, email: user.email });
         setPortal(role === 'admin' ? 'admin' : 'customer');
-      } else if (event === 'SIGNED_OUT') {
-        // Only clear on explicit sign-out; don't wipe a local demo session
-        setAuth(null);
-      }
-    });
+      })
+      .catch(() => {
+        // no active session
+      })
+      .finally(() => {
+        if (mounted) setAuthChecking(false);
+      });
 
-    return () => listener.subscription.unsubscribe();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -200,20 +166,30 @@ export default function App() {
   }, [auth]);
 
   const addVehicle = useCallback(async (vehicle: Vehicle) => {
-    setVehicles(prev => {
-      const updated = [...prev, vehicle].sort((a: Vehicle, b: Vehicle) => a.id.localeCompare(b.id));
-      localStorage.setItem('vehicles', JSON.stringify(updated));
-      return updated;
-    });
     try {
       await apiFetch<Vehicle>('/vehicles', { method: 'POST', body: JSON.stringify(vehicle) });
+
+      // Only update state/localStorage if API succeeded
+      setVehicles(prev => {
+        const updated = [...prev, vehicle].sort((a: Vehicle, b: Vehicle) => a.id.localeCompare(b.id));
+        localStorage.setItem('vehicles', JSON.stringify(updated));
+        return updated;
+      });
+      toast.success(`${vehicle.name} added to the fleet.`);
     } catch (err) {
-      // Silently use localStorage fallback - already saved above
-      if (!String(err).includes('BACKEND_UNAVAILABLE')) {
-        console.error('Backend sync failed:', err);
+      if (String(err).includes('BACKEND_UNAVAILABLE')) {
+        // Offline: save locally with a clear offline notice
+        setVehicles(prev => {
+          const updated = [...prev, vehicle].sort((a: Vehicle, b: Vehicle) => a.id.localeCompare(b.id));
+          localStorage.setItem('vehicles', JSON.stringify(updated));
+          return updated;
+        });
+        toast.success(`${vehicle.name} added (offline mode).`);
+      } else {
+        // Real API error — propagate so the modal can show it
+        throw err;
       }
     }
-    toast.success(`${vehicle.name} added to the fleet.`);
   }, []);
 
   const deleteVehicle = useCallback(async (id: string) => {
@@ -232,19 +208,29 @@ export default function App() {
   }, []);
 
   const updateVehicle = useCallback(async (id: string, changes: Partial<Vehicle>) => {
-    setVehicles(prev => {
-      const updated = prev.map(v => v.id === id ? { ...v, ...changes } : v);
-      localStorage.setItem('vehicles', JSON.stringify(updated));
-      return updated;
-    });
     try {
-      await apiFetch<Vehicle>(`/vehicles/${id}`, { method: 'PUT', body: JSON.stringify(changes) });
+      const updatedVehicle = await apiFetch<Vehicle>(`/vehicles/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(changes),
+      });
+
+      setVehicles(prev => {
+        const updated = prev.map(v => v.id === id ? updatedVehicle : v);
+        localStorage.setItem('vehicles', JSON.stringify(updated));
+        return updated;
+      });
     } catch (err) {
-      // Silently use localStorage fallback - already saved above
-      if (!String(err).includes('BACKEND_UNAVAILABLE')) {
-        console.error('Backend sync failed:', err);
-        toast.error('Failed to save vehicle update.');
+      if (String(err).includes('BACKEND_UNAVAILABLE')) {
+        setVehicles(prev => {
+          const updated = prev.map(v => v.id === id ? { ...v, ...changes } : v);
+          localStorage.setItem('vehicles', JSON.stringify(updated));
+          return updated;
+        });
+        return;
       }
+
+      console.error('Backend sync failed:', err);
+      throw err;
     }
   }, []);
 
@@ -257,12 +243,33 @@ export default function App() {
 
     const booking = bookings.find(b => b.id === id);
     if (booking) {
+      const addonDeltas = new Map<string, number>();
+      if (changes.addons) {
+        const before = new Map(booking.addons.map(a => [a.addonId, a.qty] as const));
+        const after = new Map(changes.addons.map(a => [a.addonId, a.qty] as const));
+        const addonIds = new Set([...before.keys(), ...after.keys()]);
+        addonIds.forEach(addonId => {
+          const delta = (after.get(addonId) ?? 0) - (before.get(addonId) ?? 0);
+          if (delta !== 0) addonDeltas.set(addonId, delta);
+        });
+      }
+
       if (changes.status === 'active') {
         setVehicles(prev => {
           const updated = prev.map(v => v.id === booking.vehicleId ? { ...v, status: 'rented' as Vehicle['status'] } : v);
           localStorage.setItem('vehicles', JSON.stringify(updated));
           return updated;
         });
+        if (addonDeltas.size > 0) {
+          setAddons(prev => {
+            const updated = prev.map(a => {
+              const delta = addonDeltas.get(a.id);
+              return delta ? { ...a, rented: Math.max(0, a.rented + delta) } : a;
+            });
+            localStorage.setItem('addons', JSON.stringify(updated));
+            return updated;
+          });
+        }
       } else if (changes.status === 'completed') {
         const bufferEndsAt = changes.bufferEndsAt ?? new Date(Date.now() + 30 * 60000).toISOString();
         setVehicles(prev => {
@@ -327,6 +334,29 @@ export default function App() {
     }
   }, []);
 
+  const addAddon = useCallback(async (addon: Addon) => {
+    try {
+      const created = await apiFetch<Addon>('/addons', { method: 'POST', body: JSON.stringify(addon) });
+      setAddons(prev => {
+        const updated = [...prev, created].sort((a: Addon, b: Addon) => a.id.localeCompare(b.id));
+        localStorage.setItem('addons', JSON.stringify(updated));
+        return updated;
+      });
+      toast.success(`${created.name} added to the add-on inventory.`);
+    } catch (err) {
+      if (String(err).includes('BACKEND_UNAVAILABLE')) {
+        setAddons(prev => {
+          const updated = [...prev, addon].sort((a: Addon, b: Addon) => a.id.localeCompare(b.id));
+          localStorage.setItem('addons', JSON.stringify(updated));
+          return updated;
+        });
+        toast.success(`${addon.name} added (offline mode).`);
+      } else {
+        throw err;
+      }
+    }
+  }, []);
+
   const addBooking = useCallback(async (booking: Booking) => {
     setBookings(prev => {
       const updated = [...prev, booking];
@@ -360,12 +390,17 @@ export default function App() {
   }, []);
 
   async function handleSignOut() {
-    await supabase.auth.signOut();
-    setAuth(null);
-    setVehicles([]);
-    setBookings([]);
-    setAddons([]);
-    toast.success('Signed out successfully.');
+    try {
+      await phpLogout();
+    } catch (err) {
+      console.warn('Logout failed:', err);
+    } finally {
+      setAuth(null);
+      setVehicles([]);
+      setBookings([]);
+      setAddons([]);
+      toast.success('Signed out successfully.');
+    }
   }
 
   function handleAuth(userId: string, role: UserRole, email: string) {
@@ -513,6 +548,7 @@ export default function App() {
             bookings={bookings}
             addons={addons}
             onAddVehicle={addVehicle}
+            onAddAddon={addAddon}
             onUpdateVehicle={updateVehicle}
             onDeleteVehicle={deleteVehicle}
             onUpdateBooking={updateBooking}

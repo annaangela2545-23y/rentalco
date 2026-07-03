@@ -17,8 +17,9 @@ interface Props {
   vehicles: Vehicle[];
   bookings: Booking[];
   addons: Addon[];
-  onAddVehicle: (v: Vehicle) => void;
-  onUpdateVehicle: (id: string, changes: Partial<Vehicle>) => void;
+  onAddVehicle: (v: Vehicle) => Promise<void>;
+  onAddAddon?: (addon: Addon) => Promise<void>;
+  onUpdateVehicle: (id: string, changes: Partial<Vehicle>) => Promise<void>;
   onDeleteVehicle?: (id: string) => void;
   onUpdateBooking: (id: string, changes: Partial<Booking>) => void;
   onUpdateAddon?: (id: string, changes: Partial<Addon>) => void;
@@ -55,6 +56,32 @@ const emptyForm = (): VehicleForm => ({
   description: '', odometer: '0', batteryHealth: '',
 });
 
+interface AddonForm {
+  name: string;
+  description: string;
+  icon: string;
+  pricePerDay: string;
+  pricePerHour: string;
+  totalStock: string;
+}
+
+const emptyAddonForm = (): AddonForm => ({
+  name: '',
+  description: '',
+  icon: 'package',
+  pricePerDay: '',
+  pricePerHour: '',
+  totalStock: '1',
+});
+
+const ADDON_ICON_OPTIONS = [
+  { value: 'helmet', label: 'Helmet' },
+  { value: 'lock', label: 'Lock' },
+  { value: 'umbrella', label: 'Umbrella' },
+  { value: 'smartphone', label: 'Smartphone' },
+  { value: 'package', label: 'Package' },
+];
+
 function ModalField({ label, error, children }: { label: string; error?: string; children: React.ReactNode }) {
   return (
     <div>
@@ -74,7 +101,7 @@ const CATEGORY_DEFAULTS: Record<string, string> = {
 
 function AddVehicleModal({ onClose, onSave, existingCount }: {
   onClose: () => void;
-  onSave: (v: Vehicle) => void;
+  onSave: (v: Vehicle) => Promise<void>;
   existingCount: number;
 }) {
   const [form, setForm] = useState<VehicleForm>(emptyForm());
@@ -125,7 +152,7 @@ function AddVehicleModal({ onClose, onSave, existingCount }: {
     return Object.keys(e).length === 0;
   }
 
-  function handleSave() {
+  async function handleSave() {
     if (!validate()) return;
     setSaving(true);
     const newId = `V${String(existingCount + 1).padStart(3, '0')}`;
@@ -150,11 +177,14 @@ function AddVehicleModal({ onClose, onSave, existingCount }: {
       lastMaintenance: new Date().toISOString().split('T')[0],
       description: form.description.trim(),
     };
-    setTimeout(() => {
-      onSave(vehicle);
-      setSaving(false);
+    try {
+      await onSave(vehicle);
       onClose();
-    }, 600);
+    } catch (err) {
+      toast.error(`Failed to add vehicle: ${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const fc = (k: keyof VehicleForm, v: string) => { pf({ [k]: v }); setErrors(p => ({ ...p, [k]: undefined })); };
@@ -243,6 +273,9 @@ function AddVehicleModal({ onClose, onSave, existingCount }: {
               <ModalField label="Day Rate ($)" error={errors.dailyRate}>
                 <input type="number" min="0" step="0.01" value={form.dailyRate} onChange={e => fc('dailyRate', e.target.value)} className={inp('dailyRate')} placeholder="35" />
               </ModalField>
+              <ModalField label="Hour Rate ($)" error={errors.hourlyRate}>
+                <input type="number" min="0" step="0.01" value={form.hourlyRate} onChange={e => fc('hourlyRate', e.target.value)} className={inp('hourlyRate')} placeholder="8" />
+              </ModalField>
               <ModalField label="Deposit ($)" error={errors.depositAmount}>
                 <input type="number" min="0" value={form.depositAmount} onChange={e => fc('depositAmount', e.target.value)} className={inp('depositAmount')} placeholder="200" />
               </ModalField>
@@ -327,10 +360,138 @@ function AddVehicleModal({ onClose, onSave, existingCount }: {
   );
 }
 
+function AddAddonModal({ onClose, onSave, existingCount }: {
+  onClose: () => void;
+  onSave: (addon: Addon) => Promise<void>;
+  existingCount: number;
+}) {
+  const [form, setForm] = useState<AddonForm>(emptyAddonForm());
+  const [saving, setSaving] = useState(false);
+  const [errors, setErrors] = useState<Partial<Record<keyof AddonForm, string>>>({});
+
+  const pf = (p: Partial<AddonForm>) => setForm(prev => ({ ...prev, ...p }));
+  const inp = (id: keyof AddonForm) => `w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400 ${errors[id] ? 'border-red-300' : 'border-gray-200'}`;
+  const sel = "w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-gray-400";
+
+  function validate(): boolean {
+    const e: typeof errors = {};
+    if (!form.name.trim()) e.name = 'Required';
+    if (!form.description.trim()) e.description = 'Required';
+    if (!form.icon.trim()) e.icon = 'Required';
+    if (!form.pricePerDay || isNaN(+form.pricePerDay) || +form.pricePerDay <= 0) e.pricePerDay = 'Must be > 0';
+    if (!form.pricePerHour || isNaN(+form.pricePerHour) || +form.pricePerHour <= 0) e.pricePerHour = 'Must be > 0';
+    if (!form.totalStock || isNaN(+form.totalStock) || +form.totalStock <= 0) e.totalStock = 'Must be > 0';
+    setErrors(e);
+    return Object.keys(e).length === 0;
+  }
+
+  async function handleSave() {
+    if (!validate()) return;
+    setSaving(true);
+
+    const addon: Addon = {
+      id: `A${String(existingCount + 1).padStart(3, '0')}`,
+      name: form.name.trim(),
+      description: form.description.trim(),
+      icon: form.icon.trim(),
+      pricePerDay: +form.pricePerDay,
+      pricePerHour: +form.pricePerHour,
+      totalStock: +form.totalStock,
+      rented: 0,
+    };
+
+    try {
+      await onSave(addon);
+      onClose();
+    } catch (err) {
+      toast.error(`Failed to add add-on: ${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const fc = (k: keyof AddonForm, v: string) => { pf({ [k]: v }); setErrors(p => ({ ...p, [k]: undefined })); };
+
+  return (
+    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col">
+        <div className="flex items-center justify-between px-6 py-4 border-b shrink-0">
+          <div>
+            <h3 className="text-gray-900">Add New Add-on</h3>
+            <p className="text-xs text-gray-500 mt-0.5">Create a new rental accessory for customers</p>
+          </div>
+          <button onClick={onClose} className="p-1.5 hover:bg-gray-100 rounded-lg"><X size={18} /></button>
+        </div>
+
+        <div className="overflow-y-auto p-6 flex flex-col gap-5">
+          <div className="grid grid-cols-2 gap-4">
+            <div className="col-span-2">
+              <ModalField label="Add-on Name" error={errors.name}>
+                <input value={form.name} onChange={e => fc('name', e.target.value)} className={inp('name')} placeholder="e.g. Rain Cape" />
+              </ModalField>
+            </div>
+            <ModalField label="Icon" error={errors.icon}>
+              <select value={form.icon} onChange={e => fc('icon', e.target.value)} className={sel}>
+                {ADDON_ICON_OPTIONS.map(option => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </ModalField>
+            <ModalField label="Total Stock" error={errors.totalStock}>
+              <input type="number" min="1" step="1" value={form.totalStock} onChange={e => fc('totalStock', e.target.value)} className={inp('totalStock')} placeholder="10" />
+            </ModalField>
+            <div className="col-span-2">
+              <ModalField label="Description" error={errors.description}>
+                <textarea
+                  value={form.description}
+                  onChange={e => fc('description', e.target.value)}
+                  rows={3}
+                  placeholder="Short description for customers"
+                  className={`w-full border rounded-lg px-3 py-2 text-sm resize-none focus:outline-none focus:border-gray-400 ${errors.description ? 'border-red-300' : 'border-gray-200'}`}
+                />
+              </ModalField>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs text-gray-400 uppercase tracking-wider mb-3">Pricing</p>
+            <div className="grid grid-cols-2 gap-4">
+              <ModalField label="Day Rate ($)" error={errors.pricePerDay}>
+                <input type="number" min="0" step="0.01" value={form.pricePerDay} onChange={e => fc('pricePerDay', e.target.value)} className={inp('pricePerDay')} placeholder="5" />
+              </ModalField>
+              <ModalField label="Hour Rate ($)" error={errors.pricePerHour}>
+                <input type="number" min="0" step="0.01" value={form.pricePerHour} onChange={e => fc('pricePerHour', e.target.value)} className={inp('pricePerHour')} placeholder="1.5" />
+              </ModalField>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between px-6 py-4 border-t bg-gray-50 rounded-b-2xl shrink-0">
+          <div className="text-xs text-gray-400">
+            Will be assigned ID: <span className="font-mono text-gray-600">A{String(existingCount + 1).padStart(3, '0')}</span>
+          </div>
+          <div className="flex gap-3">
+            <button onClick={onClose} className="px-4 py-2 border rounded-xl text-sm text-gray-600 hover:bg-white transition-colors">
+              Cancel
+            </button>
+            <button
+              onClick={handleSave}
+              disabled={saving}
+              className="flex items-center gap-2 px-5 py-2 bg-[#030213] text-white rounded-xl text-sm hover:bg-gray-800 disabled:opacity-60 transition-colors"
+            >
+              {saving ? <><Loader2 size={14} className="animate-spin" /> Saving...</> : <><Plus size={14} /> Add Add-on</>}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function EditVehicleModal({ vehicle, onClose, onSave }: {
   vehicle: Vehicle;
   onClose: () => void;
-  onSave: (id: string, changes: Partial<Vehicle>) => void;
+  onSave: (id: string, changes: Partial<Vehicle>) => Promise<void>;
 }) {
   const initForm = (v: Vehicle): VehicleForm => ({
     name: v.name,
@@ -400,7 +561,7 @@ function EditVehicleModal({ vehicle, onClose, onSave }: {
     return Object.keys(e).length === 0;
   }
 
-  function handleSave() {
+  async function handleSave() {
     if (!validate()) return;
     setSaving(true);
     const changes: Partial<Vehicle> = {
@@ -421,11 +582,14 @@ function EditVehicleModal({ vehicle, onClose, onSave }: {
       batteryHealth: isElectric && form.batteryHealth ? +form.batteryHealth : undefined,
       description: form.description.trim(),
     };
-    setTimeout(() => {
-      onSave(vehicle.id, changes);
-      setSaving(false);
+    try {
+      await onSave(vehicle.id, changes);
       onClose();
-    }, 400);
+    } catch (err) {
+      toast.error(`Failed to save vehicle: ${String(err)}`);
+    } finally {
+      setSaving(false);
+    }
   }
 
   const fc = (k: keyof VehicleForm, v: string) => { pf({ [k]: v }); setErrors(p => ({ ...p, [k]: undefined })); };
@@ -515,6 +679,9 @@ function EditVehicleModal({ vehicle, onClose, onSave }: {
             <div className="grid grid-cols-2 gap-4">
               <ModalField label="Day Rate ($)" error={errors.dailyRate}>
                 <input type="number" min="0" step="0.01" value={form.dailyRate} onChange={e => fc('dailyRate', e.target.value)} className={inp('dailyRate')} placeholder="35" />
+              </ModalField>
+              <ModalField label="Hour Rate ($)" error={errors.hourlyRate}>
+                <input type="number" min="0" step="0.01" value={form.hourlyRate} onChange={e => fc('hourlyRate', e.target.value)} className={inp('hourlyRate')} placeholder="8" />
               </ModalField>
               <ModalField label="Deposit ($)" error={errors.depositAmount}>
                 <input type="number" min="0" value={form.depositAmount} onChange={e => fc('depositAmount', e.target.value)} className={inp('depositAmount')} placeholder="200" />
@@ -643,7 +810,7 @@ function StatCard({ label, value, sub, icon, color }: { label: string; value: st
   );
 }
 
-export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdateVehicle, onDeleteVehicle, onUpdateBooking, onUpdateAddon, onRefresh, apiUrl, apiHeaders }: Props) {
+export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onAddAddon, onUpdateVehicle, onDeleteVehicle, onUpdateBooking, onUpdateAddon, onRefresh, apiUrl, apiHeaders }: Props) {
   const [nav, setNav] = useState<AdminNav>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
@@ -651,6 +818,7 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
   const [searchQuery, setSearchQuery] = useState('');
   const [bookingStatusFilter, setBookingStatusFilter] = useState<Booking['status'] | 'all'>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [showAddAddonModal, setShowAddAddonModal] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState<Vehicle | null>(null);
   const [confirmDeleteVehicle, setConfirmDeleteVehicle] = useState<Vehicle | null>(null);
   const [fleetSearch, setFleetSearch] = useState('');
@@ -661,6 +829,8 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
   const [weekOffset, setWeekOffset] = useState(0);
   const [contactBooking, setContactBooking] = useState<Booking | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  // Per-booking addon overrides in fulfillment (bookingId -> addonId -> qty)
+  const [fulfillmentAddons, setFulfillmentAddons] = useState<Record<string, Record<string, number>>>({});
 
   const copyToClipboard = useCallback((text: string, field: string) => {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -866,7 +1036,7 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
     }
     setResetting(true);
     try {
-      const res = await fetch(`${apiUrl}/reset`, { method: 'POST', headers: apiHeaders });
+      const res = await fetch(`${apiUrl}/reset`, { method: 'POST', headers: apiHeaders, credentials: 'include' });
       if (!res.ok) throw new Error(`${res.status}`);
       await onRefresh();
       toast.success('Demo data reset to defaults.');
@@ -1306,12 +1476,20 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
               />
             )}
 
+            {showAddAddonModal && onAddAddon && (
+              <AddAddonModal
+                onClose={() => setShowAddAddonModal(false)}
+                onSave={onAddAddon}
+                existingCount={addons.length}
+              />
+            )}
+
             {editingVehicle && (
               <EditVehicleModal
                 vehicle={editingVehicle}
                 onClose={() => setEditingVehicle(null)}
-                onSave={(id, changes) => {
-                  onUpdateVehicle(id, changes);
+                onSave={async (id, changes) => {
+                  await onUpdateVehicle(id, changes);
                   setEditingVehicle(null);
                   setSelectedVehicle(prev => prev?.id === id ? { ...prev, ...changes } : prev);
                   toast.success('Vehicle updated.');
@@ -1456,6 +1634,29 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
                 <div className="flex flex-col gap-4">
                   {upcomingBookings.map(b => {
                     const v = vehicles.find(x => x.id === b.vehicleId);
+                    const faMap = fulfillmentAddons[b.id] ?? {};
+                    const effectiveAddons: Record<string, number> = {};
+                    b.addons.forEach(ba => {
+                      effectiveAddons[ba.addonId] = ba.qty;
+                    });
+                    Object.entries(faMap).forEach(([addonId, qty]) => {
+                      if (qty === 0) {
+                        delete effectiveAddons[addonId];
+                      } else {
+                        effectiveAddons[addonId] = qty;
+                      }
+                    });
+
+                    function toggleFulfillmentAddon(addonId: string) {
+                      setFulfillmentAddons(prev => {
+                        const bookingMap = { ...(prev[b.id] ?? {}) };
+                        const currentlyActive = !!effectiveAddons[addonId];
+                        bookingMap[addonId] = currentlyActive ? 0 : 1;
+                        return { ...prev, [b.id]: bookingMap };
+                      });
+                    }
+
+                    const addonList = Object.entries(effectiveAddons).map(([addonId, qty]) => ({ addonId, qty }));
                     return (
                       <div key={b.id} className="bg-white rounded-2xl border p-5">
                         <div className="flex gap-4">
@@ -1481,6 +1682,54 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
                               <span>Pickup: {new Date(b.startTime).toLocaleString()}</span>
                               <span>${b.rentalFee} + ${b.depositAmount} deposit</span>
                             </div>
+                            <div className="mt-3 border border-dashed border-gray-200 rounded-xl p-3 bg-gray-50">
+                              <p className="text-xs text-gray-400 uppercase tracking-wider mb-2 flex items-center gap-1">
+                                <Package size={10} /> Add-ons at Pickup
+                              </p>
+                              {addons.length === 0 ? (
+                                <p className="text-xs text-gray-400">No add-ons in inventory.</p>
+                              ) : (
+                                <div className="flex flex-wrap gap-2">
+                                  {addons.map(a => {
+                                    const isActive = !!effectiveAddons[a.id];
+                                    const stockAvail = a.totalStock - a.rented + (b.addons.find(x => x.addonId === a.id)?.qty ?? 0);
+                                    const canAdd = stockAvail > 0 || isActive;
+                                    return (
+                                      <button
+                                        key={a.id}
+                                        onClick={() => canAdd && toggleFulfillmentAddon(a.id)}
+                                        disabled={!canAdd}
+                                        title={!canAdd ? 'Out of stock' : isActive ? 'Click to remove' : 'Click to add'}
+                                        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition-all ${
+                                          isActive
+                                            ? 'border-[#030213] bg-[#030213] text-white'
+                                            : !canAdd
+                                            ? 'border-gray-100 bg-gray-50 text-gray-300 cursor-not-allowed'
+                                            : 'border-gray-200 bg-white text-gray-600 hover:border-gray-400'
+                                        }`}
+                                      >
+                                        <Package size={10} />
+                                        {a.name}
+                                        {isActive && <span className="ml-0.5 opacity-70">✓</span>}
+                                        {!isActive && canAdd && <span className="text-gray-400 ml-0.5">${a.pricePerDay}/day</span>}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {addonList.length > 0 && (
+                                <div className="mt-2 flex gap-2 flex-wrap">
+                                  {addonList.map(ba => {
+                                    const a = addons.find(x => x.id === ba.addonId);
+                                    return (
+                                      <span key={ba.addonId} className="text-xs bg-white border border-gray-200 text-gray-600 px-2 py-0.5 rounded-full">
+                                        <Package size={9} className="inline mr-0.5" />{a?.name ?? ba.addonId} ×{ba.qty}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                             {b.addons.length > 0 && (
                               <div className="mt-2 flex gap-2 flex-wrap">
                                 {b.addons.map(ba => {
@@ -1505,12 +1754,21 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
                                   <Shield size={11} /> Approve KYC
                                 </button>
                               )}
-                              <button
-                                onClick={() => {
-                                  onUpdateBooking(b.id, { status: 'active', checkedOutAt: new Date().toISOString() });
-                                  toast.success(`${b.customerName} checked out. Booking ${b.id} is now active.`);
-                                }}
-                                disabled={!b.kycVerified}
+                                <button
+                                  onClick={() => {
+                                    onUpdateBooking(b.id, {
+                                      status: 'active',
+                                      checkedOutAt: new Date().toISOString(),
+                                      addons: addonList,
+                                    });
+                                    setFulfillmentAddons(prev => {
+                                      const next = { ...prev };
+                                      delete next[b.id];
+                                      return next;
+                                    });
+                                    toast.success(`${b.customerName} checked out. Booking ${b.id} is now active.`);
+                                  }}
+                                  disabled={!b.kycVerified}
                                 title={!b.kycVerified ? 'KYC must be verified before checkout' : ''}
                                 className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-xs hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed"
                               >
@@ -1537,7 +1795,17 @@ export function AdminPortal({ vehicles, bookings, addons, onAddVehicle, onUpdate
 
             {/* Add-on inventory */}
             <div>
-              <h3 className="text-gray-700 mb-4 flex items-center gap-2"><Package size={16} /> Add-On Inventory</h3>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h3 className="text-gray-700 flex items-center gap-2"><Package size={16} /> Add-On Inventory</h3>
+                {onAddAddon && (
+                  <button
+                    onClick={() => setShowAddAddonModal(true)}
+                    className="flex items-center gap-2 px-3 py-2 bg-[#030213] text-white rounded-xl text-sm hover:bg-gray-800 transition-colors"
+                  >
+                    <Plus size={14} /> Add Add-on
+                  </button>
+                )}
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {addons.map(a => {
                   const available = a.totalStock - a.rented;
