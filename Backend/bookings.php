@@ -6,6 +6,9 @@
 //   PUT  /bookings/{id}  — update booking
 // =============================================================================
 
+$method = isset($method) ? $method : ($_SERVER['REQUEST_METHOD'] ?? 'GET');
+$id     = isset($id) ? $id : null;
+
 $db   = get_db();
 $user = require_auth();
 

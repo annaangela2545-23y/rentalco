@@ -1,5 +1,5 @@
--- Final Supabase SQL for the rental app
--- Run this in Supabase SQL Editor.
+-- Supabase schema with Row Level Security policies for browser writes
+-- Run this in the Supabase SQL editor.
 
 create extension if not exists pgcrypto;
 
@@ -98,3 +98,20 @@ create table if not exists public.users (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.addons enable row level security;
+alter table public.vehicles enable row level security;
+alter table public.bookings enable row level security;
+alter table public.booking_addons enable row level security;
+
+create policy if not exists "addons_read" on public.addons for select using (true);
+create policy if not exists "addons_write" on public.addons for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+
+create policy if not exists "vehicles_read" on public.vehicles for select using (true);
+create policy if not exists "vehicles_write" on public.vehicles for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+
+create policy if not exists "bookings_read" on public.bookings for select using (true);
+create policy if not exists "bookings_write" on public.bookings for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
+
+create policy if not exists "booking_addons_read" on public.booking_addons for select using (true);
+create policy if not exists "booking_addons_write" on public.booking_addons for all using (auth.role() = 'authenticated') with check (auth.role() = 'authenticated');
