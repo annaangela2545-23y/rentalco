@@ -1,0 +1,8 @@
+{
+  "php.validate.executablePath": "C:/xampp/php/php.exe",
+  "php.validate.enable": true,
+  "intelephense.environment.phpVersion": "8.2.0",
+  "intelephense.files.exclude": [
+    "**/vendor/**"
+  ]
+}

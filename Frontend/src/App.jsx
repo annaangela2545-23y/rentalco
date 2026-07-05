@@ -14,7 +14,7 @@ function App() {
   return (
     <div style={{ fontFamily: 'sans-serif', padding: '2rem' }}>
       <h1>Rental Platform</h1>
-      <p>Frontend connected to PHP backend.</p>
+      <p>Frontend connected to Supabase.</p>
       {loading ? <p>Loading...</p> : (
         <ul>
           {vehicles.map((vehicle) => (
